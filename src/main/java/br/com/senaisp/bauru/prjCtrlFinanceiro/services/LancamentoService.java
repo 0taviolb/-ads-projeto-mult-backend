@@ -6,8 +6,8 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import br.com.senaisp.bauru.prjCtrlFinanceiro.dtos.LancamentoRequest;
-import br.com.senaisp.bauru.prjCtrlFinanceiro.dtos.LancamentoResponse;
+import br.com.senaisp.bauru.prjCtrlFinanceiro.dto.LancamentoRequest;
+import br.com.senaisp.bauru.prjCtrlFinanceiro.dto.LancamentoResponse;
 import br.com.senaisp.bauru.prjCtrlFinanceiro.exceptions.RecursoNaoEncontradoException;
 import br.com.senaisp.bauru.prjCtrlFinanceiro.models.Categoria;
 import br.com.senaisp.bauru.prjCtrlFinanceiro.models.Lancamento;
@@ -64,12 +64,14 @@ public class LancamentoService {
     
     @Transactional(readOnly = true)
     public LancamentoResponse buscarPorIdAndUsuarioId(Long id, Long usuarioId) {
-        // Lançamento de outro usuário é indistinguível de inexistente: 404 (sem vazar existência).
+        if (!usuarios.existsById(usuarioId))
+            throw new RecursoNaoEncontradoException("Usuário não encontrado");
+        // findByIdAndUsuarioId só devolve o lançamento se ele for DESTE usuário
         return lancamentos.findByIdAndUsuarioId(id, usuarioId)
             .map(this::converter)
             .orElseThrow(() -> new RecursoNaoEncontradoException("Lançamento não encontrado"));
     }
-    
+
     @Transactional
     public LancamentoResponse alterar(Long usuarioId, Long id, LancamentoRequest dados) {
         usuarios.findById(usuarioId)
@@ -80,7 +82,9 @@ public class LancamentoService {
         if (dados.categoriaId()!=null) {
         	categoria = categorias.findById(dados.categoriaId())
             .orElseThrow(() -> new RecursoNaoEncontradoException("Categoria não encontrada"));
-        	if (!Boolean.TRUE.equals(categoria.getAtiva())) {
+        	// só exige categoria ativa se o lançamento estiver trocando de categoria
+        	boolean mudouCategoria = !categoria.getId().equals(l.getCategoria().getId());
+        	if (mudouCategoria && !Boolean.TRUE.equals(categoria.getAtiva())) {
         		throw new IllegalArgumentException("Categoria inativa!");
         	}
         	l.setCategoria(categoria);
@@ -94,12 +98,16 @@ public class LancamentoService {
     
     @Transactional
     public boolean excluir(Long usuarioId, Long id) {
-        // Só exclui se o lançamento pertencer ao usuário do token.
-        return lancamentos.findByIdAndUsuarioId(id, usuarioId)
-            .map(l -> { lancamentos.delete(l); return true; })
-            .orElse(false);
+        if (!usuarios.existsById(usuarioId))
+            return false;
+        // só encontra o lançamento se ele pertencer ao usuário autenticado
+        var lancamento = lancamentos.findByIdAndUsuarioId(id, usuarioId);
+        if (lancamento.isEmpty())
+            return false;
+        lancamentos.delete(lancamento.get());
+        return true;
     }
-    
+
     private LancamentoResponse converter(Lancamento l) {
         return new LancamentoResponse(l.getId(), l.getDescricao(),
             l.getValor(), l.getDataLancamento(), l.getObservacao(),
